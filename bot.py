@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-# --- Загружаем ключи ---
+# --- Конфигурация ---
 BOT_TOKEN = os.getenv("BOT_TOKEN")
 GEMINI_API_KEY = os.getenv("GEMINI_API_KEY")
 cloudinary.config(
@@ -49,16 +49,18 @@ def handle_text(message):
     photo_path = user_data[user_id]['photo_path']
     bot.send_message(user_id, "Анализирую фото с помощью ИИ... ⏳")
     
-    # 1. Отправляем в Gemini
+    # 1. Отправляем запрос в Gemini API
     with open(photo_path, "rb") as f:
         image_bytes = f.read()
     image_b64 = base64.b64encode(image_bytes).decode("ascii")
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.0-flash:generateContent?key={GEMINI_API_KEY}"
+    
+    # ИСПОЛЬЗУЕМ САМУЮ СТАБИЛЬНУЮ МОДЕЛЬ И ВЕРСИЮ API
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-1.5-flash-latest:generateContent?key={GEMINI_API_KEY}"
     headers = {"Content-Type": "application/json"}
     payload = {
         "contents": [{
             "parts": [
-                {"text": f"Ты дизайнер. Оцени это фото и скажи, как лучше наложить текст «{text}» (цвет, расположение). Ответь кратко."},
+                {"text": f"Ты профессиональный дизайнер. Кратко (в 2-3 предложениях) опиши, как лучше наложить текст «{text}» на это фото (какой цвет и где разместить)."},
                 {"inline_data": {"mime_type": "image/jpeg", "data": image_b64}}
             ]
         }]
@@ -66,30 +68,32 @@ def handle_text(message):
     
     try:
         response = requests.post(url, headers=headers, json=payload)
-        response.raise_for_status()
+        response.raise_for_status() # Вызовет ошибку, если статус не 200
         gemini_result = response.json()
         analysis_text = gemini_result['candidates'][0]['content']['parts'][0]['text']
         bot.reply_to(message, f"🤖 Совет от ИИ:\n\n{analysis_text}\n\nГенерирую картинку...")
     except Exception as e:
-        bot.reply_to(message, f"⚠️ Ошибка ИИ (продолжаем): {e}")
+        # Если ИИ снова выдаст ошибку, бот напишет её, но продолжит работу
+        error_details = response.text if 'response' in locals() else str(e)
+        bot.reply_to(message, f"⚠️ Ошибка ИИ (продолжаем): {error_details}")
     
-    # 2. Накладываем текст в Cloudinary
+    # 2. Накладываем текст через Cloudinary
     try:
         upload_result = cloudinary.uploader.upload(photo_path)
         public_id = upload_result['public_id']
         
-        # Текст белый, размер 60, внизу по центру
+        # Настройки текста
         transformation = [
             {'overlay': {'font_family': "Arial", 'font_size': 60, 'text': text}},
             {'flags': "layer_apply", 'gravity': "south", 'y': 60}
         ]
         result_url, _ = cloudinary.utils.cloudinary_url(public_id, transformation=transformation)
         
-        bot.send_photo(user_id, result_url, caption="Готово! Ваш дизайн.")
+        bot.send_photo(user_id, result_url, caption="Готово! Базовый вариант.")
     except Exception as e:
         bot.reply_to(message, f"Ошибка наложения текста: {e}")
     
-    # Уборка
+    # Очистка
     if os.path.exists(photo_path):
         os.remove(photo_path)
     del user_data[user_id]
