@@ -6,6 +6,7 @@ import cloudinary
 import cloudinary.uploader
 import cloudinary.utils
 from dotenv import load_dotenv
+import time # Добавляем time для паузы
 
 load_dotenv()
 
@@ -48,12 +49,10 @@ def handle_text(message):
     photo_path = user_data[user_id]['photo_path']
     bot.send_message(user_id, "Анализирую фото с помощью ИИ... ⏳")
     
-    # 1. Отправляем запрос в Gemini API
     with open(photo_path, "rb") as f:
         image_bytes = f.read()
     image_b64 = base64.b64encode(image_bytes).decode("ascii")
     
-    # ИСПОЛЬЗУЕМ АКТУАЛЬНУЮ МОДЕЛЬ gemini-3.8-flash
     url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={GEMINI_API_KEY}"
     headers = {"Content-Type": "application/json"}
     payload = {
@@ -65,15 +64,32 @@ def handle_text(message):
         }]
     }
     
-    try:
-        response = requests.post(url, headers=headers, json=payload)
-        response.raise_for_status()
-        gemini_result = response.json()
-        analysis_text = gemini_result['candidates'][0]['content']['parts'][0]['text']
+    # --- Логика повторных попыток для Gemini ---
+    analysis_text = None
+    max_retries = 4 # Максимальное количество попыток
+    retry_delay = 2 # Начальная задержка в секундах
+    
+    for attempt in range(max_retries):
+        try:
+            response = requests.post(url, headers=headers, json=payload)
+            # Если статус 503 (перегрузка) или 429 (лимит запросов) - пробуем снова
+            if response.status_code in [503, 429]:
+                time.sleep(retry_delay)
+                retry_delay *= 2 # Увеличиваем задержку вдвое (2, 4, 8...)
+                continue
+            response.raise_for_status()
+            gemini_result = response.json()
+            analysis_text = gemini_result['candidates'][0]['content']['parts'][0]['text']
+            break # Успех, выходим из цикла
+        except requests.exceptions.RequestException as e:
+            if attempt == max_retries - 1: # Если это была последняя попытка
+                bot.reply_to(message, f"⚠️ ИИ временно перегружен. Продолжаем без комментария.")
+            time.sleep(retry_delay)
+            retry_delay *= 2
+
+    if analysis_text:
         bot.reply_to(message, f"🤖 Совет от ИИ:\n\n{analysis_text}\n\nГенерирую картинку...")
-    except Exception as e:
-        error_details = response.text if 'response' in locals() else str(e)
-        bot.reply_to(message, f"⚠️ Ошибка ИИ (продолжаем): {error_details}")
+    # --- Конец логики повторных попыток ---
     
     # 2. Накладываем текст через Cloudinary
     try:
@@ -90,7 +106,6 @@ def handle_text(message):
     except Exception as e:
         bot.reply_to(message, f"Ошибка наложения текста: {e}")
     
-    # Очистка
     if os.path.exists(photo_path):
         os.remove(photo_path)
     del user_data[user_id]
