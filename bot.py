@@ -31,7 +31,6 @@ def handle_photo(message):
     file_info = bot.get_file(file_id)
     downloaded_file = bot.download_file(file_info.file_path)
     
-    # Сохраняем фото временно
     with open(f"temp_{message.from_user.id}.jpg", 'wb') as new_file:
         new_file.write(downloaded_file)
     
@@ -54,8 +53,8 @@ def handle_text(message):
         image_bytes = f.read()
     image_b64 = base64.b64encode(image_bytes).decode("ascii")
     
-    # ИСПОЛЬЗУЕМ САМУЮ СТАБИЛЬНУЮ МОДЕЛЬ И ВЕРСИЮ API
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-2.5-flash:generateContent?key={GEMINI_API_KEY}"
+    # ИСПОЛЬЗУЕМ АКТУАЛЬНУЮ МОДЕЛЬ gemini-3.8-flash
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/gemini-3.8-flash:generateContent?key={GEMINI_API_KEY}"
     headers = {"Content-Type": "application/json"}
     payload = {
         "contents": [{
@@ -68,12 +67,11 @@ def handle_text(message):
     
     try:
         response = requests.post(url, headers=headers, json=payload)
-        response.raise_for_status() # Вызовет ошибку, если статус не 200
+        response.raise_for_status()
         gemini_result = response.json()
         analysis_text = gemini_result['candidates'][0]['content']['parts'][0]['text']
         bot.reply_to(message, f"🤖 Совет от ИИ:\n\n{analysis_text}\n\nГенерирую картинку...")
     except Exception as e:
-        # Если ИИ снова выдаст ошибку, бот напишет её, но продолжит работу
         error_details = response.text if 'response' in locals() else str(e)
         bot.reply_to(message, f"⚠️ Ошибка ИИ (продолжаем): {error_details}")
     
@@ -82,7 +80,6 @@ def handle_text(message):
         upload_result = cloudinary.uploader.upload(photo_path)
         public_id = upload_result['public_id']
         
-        # Настройки текста
         transformation = [
             {'overlay': {'font_family': "Arial", 'font_size': 60, 'text': text}},
             {'flags': "layer_apply", 'gravity': "south", 'y': 60}
