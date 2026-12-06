@@ -7,7 +7,8 @@ import cloudinary.uploader
 import cloudinary.utils
 from dotenv import load_dotenv
 import time
-import textwrap # Добавили библиотеку для красивых переносов строк
+import textwrap
+import math # Добавили математику для расчета высоты
 
 load_dotenv()
 
@@ -47,27 +48,37 @@ def handle_text(message):
     
     text = message.text
     
-    # Ограничиваем длину текста, чтобы ссылка не сломалась (макс 200 символов)
+    # Ограничиваем длину, чтобы ссылки не ломались
     if len(text) > 200:
         text = text[:197] + "..."
         bot.reply_to(message, "Текст был слишком длинным, я его немного сократил для дизайна.")
     
-    # --- УМНАЯ ЛОГИКА РАЗМЕРА ШРИФТА ---
+    # --- УМНАЯ ЛОГИКА ---
     text_len = len(text)
     
-    if text_len < 20:
-        f_size = 140 # Огромный для коротких слов
-    elif text_len < 60:
-        f_size = 80  # Средний для фраз
-    else:
-        f_size = 45  # Мелкий для длинного текста (как абзац)
-
-    # Автоматически переносим длинный текст на новые строки (по 25 символов)
-    if text_len > 30:
-        formatted_text = "\n".join(textwrap.wrap(text, width=25))
+    # Переносим текст на строки (по 22 символа для лучшей читаемости)
+    if text_len > 25:
+        formatted_text = "\n".join(textwrap.wrap(text, width=22))
     else:
         formatted_text = text
     
+    # Считаем количество строк
+    lines = formatted_text.count('\n') + 1
+    
+    # Адаптивный размер шрифта
+    if text_len < 20:
+        f_size = 130
+    elif text_len < 60:
+        f_size = 90
+    else:
+        f_size = 55
+
+    # Адаптивная высота мазка (базовая 300px + по 90px на каждую строку)
+    brush_height = max(300, lines * 90 + 150) 
+    
+    # Позиция текста: центрируем его по высоте мазка
+    text_y_offset = 350 + (brush_height // 2) - (f_size // 2)
+
     photo_path = user_data[user_id]['photo_path']
     bot.send_message(user_id, "Генерирую 3 варианта... ⏳")
     
@@ -82,11 +93,15 @@ def handle_text(message):
             {
                 'overlay': 'brush-stroke-panel-329639-2000',
                 'effect': 'colorize:100,co_rgb:E8D8C3', 
-                'gravity': 'south', 'y': 400, 'width': 950, 'crop': 'scale'
+                'gravity': 'south', 
+                'y': 350, 
+                'width': 950, 
+                'height': brush_height, # Динамическая высота
+                'crop': 'fill'
             },
             {
                 'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text},
-                'color': 'white', 'width': 850, 'crop': 'fit', 'gravity': 'south', 'y': 450
+                'color': 'white', 'width': 850, 'crop': 'fit', 'gravity': 'south', 'y': text_y_offset
             }
         ]
         
@@ -95,34 +110,34 @@ def handle_text(message):
             {
                 'overlay': 'brush-stroke-panel-329639-2000',
                 'effect': 'colorize:100,co_rgb:E8D8C3', 
-                'gravity': 'north', 'y': 400, 'width': 950, 'crop': 'scale'
+                'gravity': 'north', 
+                'y': 350, 
+                'width': 950, 
+                'height': brush_height, 
+                'crop': 'fill'
             },
             {
                 'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text},
-                'color': 'white', 'width': 850, 'crop': 'fit', 'gravity': 'north', 'y': 450
+                'color': 'white', 'width': 850, 'crop': 'fit', 'gravity': 'north', 'y': text_y_offset
             }
         ]
         
-        # --- ВАРИАНТ 3: Минимализм (Текст по центру на темной плашке для читаемости) ---
+        # --- ВАРИАНТ 3: Минимализм (Текст по центру с красивой тенью) ---
         v3_transformation = base_step + [
-            # Полупрозрачная темная плашка по центру
-            {
-                'overlay': public_id, 'width': 900, 'crop': 'scale',
-                'effect': 'colorize:100,co_rgb:000000,b_r:20', 'opacity': 40,
-                'gravity': 'center'
-            },
             {
                 'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text},
-                'color': 'white', 'width': 800, 'crop': 'fit', 'gravity': 'center'
+                'color': 'white', 
+                'width': 900, 'crop': 'fit', 
+                'gravity': 'center',
+                'effect': 'shadow:70:10:co_rgb:000000' # Мощная тень для читаемости
             }
         ]
         
-        # Получаем ссылки
-        url1, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v1_transformation)
-        url2, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v2_transformation)
-        url3, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v3_transformation)
+        # Получаем ссылки (добавлен secure=True для HTTPS)
+        url1, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v1_transformation, secure=True)
+        url2, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v2_transformation, secure=True)
+        url3, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v3_transformation, secure=True)
         
-        # ФУНКЦИЯ СКАЧИВАНИЯ КАРТИНКИ (чтобы обойти ошибку 400)
         def send_image_from_url(url, caption):
             try:
                 response = requests.get(url, timeout=15)
@@ -131,7 +146,6 @@ def handle_text(message):
             except Exception as e:
                 bot.send_message(user_id, f"Не удалось отправить {caption}: {e}")
 
-        # Отправляем пользователю
         send_image_from_url(url1, "Вариант 1: Классика (внизу)")
         time.sleep(1) 
         send_image_from_url(url2, "Вариант 2: Заголовок (вверху)")
@@ -141,7 +155,6 @@ def handle_text(message):
     except Exception as e:
         bot.reply_to(message, f"Ошибка генерации: {e}")
     
-    # Очистка
     if os.path.exists(photo_path):
         os.remove(photo_path)
     del user_data[user_id]
