@@ -87,43 +87,42 @@ def handle_text(message):
     if analysis_text:
         bot.reply_to(message, f"🤖 Совет от ИИ:\n\n{analysis_text}\n\nГенерирую картинку...")
     
-    # 2. НАКЛАДЫВАЕМ ГРАФИКУ (ЖЕСТКАЯ ФИКСАЦИЯ)
+    # 2. НАКЛАДЫВАЕМ ГРАФИКУ (ЖЕСТКАЯ ОБРЕЗКА)
     try:
         upload_result = cloudinary.uploader.upload(photo_path)
         public_id = upload_result['public_id']
         
         transformation = [
-            # ШАГ 1: Жестко задаем пропорцию 9:16. 
-            # 'aspect_ratio' гарантирует обрезку без черных полей.
-            {'aspect_ratio': '9:16', 'crop': 'fill', 'gravity': 'auto'},
+            # ШАГ 1: Принудительно заполняем 1080x1920, берем центр (без умничанья)
+            {'width': 1080, 'height': 1920, 'crop': 'fill', 'gravity': 'center'},
             
-            # ШАГ 2: Мазок (задаем ширину в пикселях, а не в процентах)
+            # ШАГ 2: Мазок
             {
                 'overlay': 'brush-stroke-panel-329639-2000',
                 'effect': 'colorize:100,co_rgb:E8D8C3', 
                 'gravity': 'south', 
-                'y': 350,          # Отступ от низа
-                'width': 950,      # Жесткая ширина в пикселях (почти на весь экран)
+                'y': 350,          
+                'width': 950,      
                 'crop': 'scale'
             },
             
-            # ШАГ 3: Текст (делаем его огромным и центрируем)
+            # ШАГ 3: Текст
             {
                 'overlay': {
                     'font_family': "Arial", 
-                    'font_size': 130,  # Огромный размер шрифта
+                    'font_size': 130,  
                     'text': text
                 },
                 'color': 'white', 
-                'width': 850,        # Ширина текстового блока
-                'crop': 'fit',       # Если текст длинный - сожмется, если короткий - будет огромным
+                'width': 850,        
+                'crop': 'fit',       
                 'gravity': 'south', 
-                'y': 420             # Идеально по центру мазка
+                'y': 420             
             }
         ]
         
         result_url, _ = cloudinary.utils.cloudinary_url(public_id, transformation=transformation)
-        bot.send_photo(user_id, result_url, caption="Готово! Формат Stories.")
+        bot.send_photo(user_id, result_url, caption="Готово! Формат Stories (без полей).")
     except Exception as e:
         bot.reply_to(message, f"Ошибка наложения: {e}")
     
