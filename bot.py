@@ -7,8 +7,7 @@ import cloudinary.uploader
 import cloudinary.utils
 from dotenv import load_dotenv
 import time
-import textwrap
-import math # Добавили математику для расчета высоты
+import re
 
 load_dotenv()
 
@@ -25,7 +24,7 @@ user_data = {}
 
 @bot.message_handler(commands=['start'])
 def start(message):
-    bot.reply_to(message, "Привет! Пришли мне фото, а затем текст. Сделаю 3 варианта дизайна.")
+    bot.reply_to(message, "Привет! Пришли мне фото, а затем короткий текст (до 120 символов). Сделаю 2 красивых варианта.")
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
@@ -46,41 +45,62 @@ def handle_text(message):
         bot.reply_to(message, "Сначала пришли фото.")
         return
     
-    text = message.text
+    text = message.text.strip()
     
-    # Ограничиваем длину, чтобы ссылки не ломались
-    if len(text) > 200:
-        text = text[:197] + "..."
-        bot.reply_to(message, "Текст был слишком длинным, я его немного сократил для дизайна.")
+    # ЗАЩИТА ОТ ОШИБКИ 400 (Слишком длинная ссылка)
+    if len(text) > 130:
+        bot.reply_to(message, "⚠️ Текст слишком длинный для красивого дизайна (ссылка сломается). Пожалуйста, сократи его до 130 символов (это примерно 2-3 предложения).")
+        return
     
-    # --- УМНАЯ ЛОГИКА ---
+    # --- УМНЫЙ ПЕРЕНОС ПО СМЫСЛУ ---
+    def format_text(text):
+        # Если текст короткий, возвращаем как есть
+        if len(text) < 40:
+            return text
+        
+        # Разбиваем по точкам, восклицательным или вопросительным знакам
+        sentences = re.split(r'(?<=[.!?]) +', text)
+        blocks = []
+        current_block = ""
+        
+        for s in sentences:
+            # Если предложение длинное, просто переносим по словам
+            if len(s) > 30:
+                words = s.split()
+                line = ""
+                for w in words:
+                    if len(line) + len(w) < 30:
+                        line += w + " "
+                    else:
+                        blocks.append(line.strip())
+                        line = w + " "
+                if line: blocks.append(line.strip())
+            else:
+                # Группируем короткие предложения вместе
+                if len(current_block) + len(s) < 35:
+                    current_block += s + " "
+                else:
+                    if current_block: blocks.append(current_block.strip())
+                    current_block = s + " "
+                    
+        if current_block:
+            blocks.append(current_block.strip())
+            
+        return "\n\n".join(blocks) # Два переноса для красивых абзацев
+
+    formatted_text = format_text(text)
     text_len = len(text)
     
-    # Переносим текст на строки (по 22 символа для лучшей читаемости)
-    if text_len > 25:
-        formatted_text = "\n".join(textwrap.wrap(text, width=22))
-    else:
-        formatted_text = text
-    
-    # Считаем количество строк
-    lines = formatted_text.count('\n') + 1
-    
-    # Адаптивный размер шрифта
-    if text_len < 20:
-        f_size = 130
+    # АДАПТИВНЫЙ РАЗМЕР ШРИФТА (чтобы влез в мазок)
+    if text_len < 25:
+        f_size = 110
     elif text_len < 60:
-        f_size = 90
+        f_size = 75
     else:
-        f_size = 55
-
-    # Адаптивная высота мазка (базовая 300px + по 90px на каждую строку)
-    brush_height = max(300, lines * 90 + 150) 
-    
-    # Позиция текста: центрируем его по высоте мазка
-    text_y_offset = 350 + (brush_height // 2) - (f_size // 2)
+        f_size = 50
 
     photo_path = user_data[user_id]['photo_path']
-    bot.send_message(user_id, "Генерирую 3 варианта... ⏳")
+    bot.send_message(user_id, "Генерирую 2 варианта... ⏳")
     
     try:
         upload_result = cloudinary.uploader.upload(photo_path)
@@ -88,55 +108,49 @@ def handle_text(message):
         
         base_step = [{'width': 1080, 'height': 1920, 'crop': 'fill', 'gravity': 'auto'}]
         
-        # --- ВАРИАНТ 1: Мазок и текст ВНИЗУ ---
+        # ВАРИАНТ 1: Мазок и текст ВНИЗУ
         v1_transformation = base_step + [
             {
                 'overlay': 'brush-stroke-panel-329639-2000',
                 'effect': 'colorize:100,co_rgb:E8D8C3', 
                 'gravity': 'south', 
-                'y': 350, 
-                'width': 950, 
-                'height': brush_height, # Динамическая высота
-                'crop': 'fill'
+                'y': 300,          # Отступ от низа
+                'width': 900,      # Фиксированная ширина (высота подстроится сама)
+                'crop': 'scale'
             },
             {
                 'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text},
-                'color': 'white', 'width': 850, 'crop': 'fit', 'gravity': 'south', 'y': text_y_offset
+                'color': 'white', 
+                'width': 750,      # Ширина текстового блока
+                'crop': 'fit', 
+                'gravity': 'south', 
+                'y': 380           # Центрируем по мазку
             }
         ]
         
-        # --- ВАРИАНТ 2: Мазок и текст ВВЕРХУ ---
+        # ВАРИАНТ 2: Мазок и текст ВВЕРХУ
         v2_transformation = base_step + [
             {
                 'overlay': 'brush-stroke-panel-329639-2000',
                 'effect': 'colorize:100,co_rgb:E8D8C3', 
                 'gravity': 'north', 
-                'y': 350, 
-                'width': 950, 
-                'height': brush_height, 
-                'crop': 'fill'
+                'y': 300, 
+                'width': 900, 
+                'crop': 'scale'
             },
             {
                 'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text},
-                'color': 'white', 'width': 850, 'crop': 'fit', 'gravity': 'north', 'y': text_y_offset
-            }
-        ]
-        
-        # --- ВАРИАНТ 3: Минимализм (Текст по центру с красивой тенью) ---
-        v3_transformation = base_step + [
-            {
-                'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text},
                 'color': 'white', 
-                'width': 900, 'crop': 'fit', 
-                'gravity': 'center',
-                'effect': 'shadow:70:10:co_rgb:000000' # Мощная тень для читаемости
+                'width': 750, 
+                'crop': 'fit', 
+                'gravity': 'north', 
+                'y': 380
             }
         ]
         
-        # Получаем ссылки (добавлен secure=True для HTTPS)
+        # Получаем ссылки
         url1, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v1_transformation, secure=True)
         url2, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v2_transformation, secure=True)
-        url3, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v3_transformation, secure=True)
         
         def send_image_from_url(url, caption):
             try:
@@ -149,8 +163,6 @@ def handle_text(message):
         send_image_from_url(url1, "Вариант 1: Классика (внизу)")
         time.sleep(1) 
         send_image_from_url(url2, "Вариант 2: Заголовок (вверху)")
-        time.sleep(1)
-        send_image_from_url(url3, "Вариант 3: Минимализм (по центру)")
         
     except Exception as e:
         bot.reply_to(message, f"Ошибка генерации: {e}")
