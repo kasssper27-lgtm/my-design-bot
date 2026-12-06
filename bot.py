@@ -6,7 +6,7 @@ import cloudinary
 import cloudinary.uploader
 import cloudinary.utils
 from dotenv import load_dotenv
-import time # Добавляем time для паузы
+import time
 
 load_dotenv()
 
@@ -49,6 +49,7 @@ def handle_text(message):
     photo_path = user_data[user_id]['photo_path']
     bot.send_message(user_id, "Анализирую фото с помощью ИИ... ⏳")
     
+    # 1. Отправляем запрос в Gemini API (с защитой от перегрузки)
     with open(photo_path, "rb") as f:
         image_bytes = f.read()
     image_b64 = base64.b64encode(image_bytes).decode("ascii")
@@ -58,54 +59,71 @@ def handle_text(message):
     payload = {
         "contents": [{
             "parts": [
-                {"text": f"Ты профессиональный дизайнер. Кратко (в 2-3 предложениях) опиши, как лучше наложить текст «{text}» на это фото (какой цвет и где разместить)."},
+                {"text": f"Ты профессиональный дизайнер. Кратко (в 2-3 предложениях) опиши, как лучше наложить текст «{text}» на это фото."},
                 {"inline_data": {"mime_type": "image/jpeg", "data": image_b64}}
             ]
         }]
     }
     
-    # --- Логика повторных попыток для Gemini ---
     analysis_text = None
-    max_retries = 4 # Максимальное количество попыток
-    retry_delay = 2 # Начальная задержка в секундах
+    max_retries = 3
+    retry_delay = 2
     
     for attempt in range(max_retries):
         try:
             response = requests.post(url, headers=headers, json=payload)
-            # Если статус 503 (перегрузка) или 429 (лимит запросов) - пробуем снова
             if response.status_code in [503, 429]:
                 time.sleep(retry_delay)
-                retry_delay *= 2 # Увеличиваем задержку вдвое (2, 4, 8...)
+                retry_delay *= 2
                 continue
             response.raise_for_status()
             gemini_result = response.json()
             analysis_text = gemini_result['candidates'][0]['content']['parts'][0]['text']
-            break # Успех, выходим из цикла
-        except requests.exceptions.RequestException as e:
-            if attempt == max_retries - 1: # Если это была последняя попытка
-                bot.reply_to(message, f"⚠️ ИИ временно перегружен. Продолжаем без комментария.")
+            break
+        except requests.exceptions.RequestException:
             time.sleep(retry_delay)
             retry_delay *= 2
 
     if analysis_text:
         bot.reply_to(message, f"🤖 Совет от ИИ:\n\n{analysis_text}\n\nГенерирую картинку...")
-    # --- Конец логики повторных попыток ---
     
-    # 2. Накладываем текст через Cloudinary
+    # 2. НАКЛАДЫВАЕМ МАЗОК И ТЕКСТ ЧЕРЕЗ CLOUDINARY
     try:
         upload_result = cloudinary.uploader.upload(photo_path)
         public_id = upload_result['public_id']
         
+        # Вот она, магия дизайна!
         transformation = [
-            {'overlay': {'font_family': "Arial", 'font_size': 60, 'text': text}},
-            {'flags': "layer_apply", 'gravity': "south", 'y': 60}
+            # Слой 1: Накладываем ваш мазок (перекрашиваем в бежевый)
+            {
+                'overlay': 'brush-stroke-panel-329639-2000', # Public ID мазка
+                'effect': 'colorize:100,co_rgb:E8D8C3',      # Перекрашиваем в беж
+                'gravity': 'south',                          # Прижимаем к низу
+                'y': 50,                                     # Отступ от нижнего края
+                'width': 0.8,                                # Ширина мазка (80% от фото)
+                'crop': 'scale'
+            },
+            # Слой 2: Накладываем текст ПОВЕРХ мазка
+            {
+                'overlay': {
+                    'font_family': "Arial", 
+                    'font_size': 45, 
+                    'text': text
+                },
+                'color': 'white',                            # Цвет текста (белый)
+                'width': 700,                                # Ограничиваем ширину текста, чтобы он переносился
+                'crop': 'fit',
+                'gravity': 'south', 
+                'y': 100                                     # Текст чуть выше мазка, чтобы был по центру
+            }
         ]
-        result_url, _ = cloudinary.utils.cloudinary_url(public_id, transformation=transformation)
         
-        bot.send_photo(user_id, result_url, caption="Готово! Базовый вариант.")
+        result_url, _ = cloudinary.utils.cloudinary_url(public_id, transformation=transformation)
+        bot.send_photo(user_id, result_url, caption="Готово! Вариант с мазком.")
     except Exception as e:
-        bot.reply_to(message, f"Ошибка наложения текста: {e}")
+        bot.reply_to(message, f"Ошибка наложения: {e}")
     
+    # Очистка временных файлов
     if os.path.exists(photo_path):
         os.remove(photo_path)
     del user_data[user_id]
