@@ -24,7 +24,7 @@ user_data = {}
 
 @bot.message_handler(commands=['start'])
 def start(message):
-    bot.reply_to(message, "Привет! Пришли мне фото, которое нужно оформить.")
+    bot.reply_to(message, "Привет! Пришли мне фото, которое нужно оформить в формат Stories.")
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
@@ -49,7 +49,7 @@ def handle_text(message):
     photo_path = user_data[user_id]['photo_path']
     bot.send_message(user_id, "Анализирую фото с помощью ИИ... ⏳")
     
-    # 1. Отправляем запрос в Gemini API (с защитой от перегрузки)
+    # 1. Отправляем запрос в Gemini API
     with open(photo_path, "rb") as f:
         image_bytes = f.read()
     image_b64 = base64.b64encode(image_bytes).decode("ascii")
@@ -87,39 +87,46 @@ def handle_text(message):
     if analysis_text:
         bot.reply_to(message, f"🤖 Совет от ИИ:\n\n{analysis_text}\n\nГенерирую картинку...")
     
-    # 2. НАКЛАДЫВАЕМ МАЗОК И ТЕКСТ ЧЕРЕЗ CLOUDINARY
+    # 2. НАКЛАДЫВАЕМ ГРАФИКУ И ТЕКСТ (ФОРМАТ STORIES)
     try:
         upload_result = cloudinary.uploader.upload(photo_path)
         public_id = upload_result['public_id']
         
-        # Вот она, магия дизайна!
         transformation = [
-            # Слой 1: Накладываем ваш мазок (перекрашиваем в бежевый)
+            # ШАГ 1: Подгоняем фото под 9:16 (1080x1920), умное кадрирование
             {
-                'overlay': 'brush-stroke-panel-329639-2000', # Public ID мазка
-                'effect': 'colorize:100,co_rgb:E8D8C3',      # Перекрашиваем в беж
-                'gravity': 'south',                          # Прижимаем к низу
-                'y': 50,                                     # Отступ от нижнего края
-                'width': 0.8,                                # Ширина мазка (80% от фото)
-                'crop': 'scale'
+                'width': 1080, 
+                'height': 1920, 
+                'crop': 'fill', 
+                'gravity': 'auto' # ИИ сам найдет лицо и отцентрирует
             },
-            # Слой 2: Накладываем текст ПОВЕРХ мазка
+            
+            # ШАГ 2: Накладываем мазок (прижимаем к низу)
+            {
+                'overlay': 'brush-stroke-panel-329639-2000',
+                'effect': 'colorize:100,co_rgb:E8D8C3', 
+                'gravity': 'south', 
+                'y': 350,          # Поднимаем мазок выше (отступ от низа в пикселях)
+                'width': 0.8       # Ширина мазка (80% от ширины сторис)
+            },
+            
+            # ШАГ 3: Накладываем текст поверх мазка
             {
                 'overlay': {
                     'font_family': "Arial", 
-                    'font_size': 45, 
+                    'font_size': 100, # Крупный шрифт для формата 1080x1920
                     'text': text
                 },
-                'color': 'white',                            # Цвет текста (белый)
-                'width': 700,                                # Ограничиваем ширину текста, чтобы он переносился
+                'color': 'white', 
+                'width': 0.7,        # Ограничиваем ширину текста
                 'crop': 'fit',
                 'gravity': 'south', 
-                'y': 100                                     # Текст чуть выше мазка, чтобы был по центру
+                'y': 400             # Текст чуть выше мазка
             }
         ]
         
         result_url, _ = cloudinary.utils.cloudinary_url(public_id, transformation=transformation)
-        bot.send_photo(user_id, result_url, caption="Готово! Вариант с мазком.")
+        bot.send_photo(user_id, result_url, caption="Готово! Скачай и выкладывай в сторис.")
     except Exception as e:
         bot.reply_to(message, f"Ошибка наложения: {e}")
     
