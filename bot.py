@@ -87,42 +87,43 @@ def handle_text(message):
     if analysis_text:
         bot.reply_to(message, f"🤖 Совет от ИИ:\n\n{analysis_text}\n\nГенерирую картинку...")
     
-    # 2. НАКЛАДЫВАЕМ ГРАФИКУ И ТЕКСТ (ИСПРАВЛЕНО)
+    # 2. НАКЛАДЫВАЕМ ГРАФИКУ (СТРОГИЙ КРОП)
     try:
         upload_result = cloudinary.uploader.upload(photo_path)
         public_id = upload_result['public_id']
         
         transformation = [
-            # ШАГ 1: Заполняем весь экран (crop: fill обрежет лишнее, но не оставит полей)
-            {'width': 1080, 'height': 1920, 'crop': 'fill'},
+            # ШАГ 1: Заполняем экран 9:16, обрезая лишнее (crop: fill)
+            # gravity: auto - ИИ сам найдет, что оставить в центре (лицо, фигуру)
+            {'width': 1080, 'height': 1920, 'crop': 'fill', 'gravity': 'auto'},
             
-            # ШАГ 2: Мазок (ставим чуть ниже, чтобы был в безопасной зоне)
+            # ШАГ 2: Накладываем мазок
             {
                 'overlay': 'brush-stroke-panel-329639-2000',
                 'effect': 'colorize:100,co_rgb:E8D8C3', 
                 'gravity': 'south', 
-                'y': 250,          # Отступ от нижнего края
-                'width': 0.8,      # Ширина мазка
+                'y': 400,          # Отступ от низа (в пикселях)
+                'width': 0.9,      # Ширина мазка (90% экрана)
                 'crop': 'scale'
             },
             
-            # ШАГ 3: Текст (делаем большим и центрируем по мазку)
+            # ШАГ 3: Накладываем текст ИДЕАЛЬНО ПО ЦЕНТРУ МАЗКА
             {
                 'overlay': {
                     'font_family': "Arial", 
-                    'font_size': 140, # ОГРОМНЫЙ размер шрифта (было 100)
+                    'font_size': 90,   # Размер шрифта
                     'text': text
                 },
                 'color': 'white', 
-                'width': 850,        # Максимальная ширина в пикселях (чтобы длинный текст переносился)
-                'crop': 'fit',       # Если текст длинный - уменьшит, если короткий - оставит огромным
+                'width': 950,        # Максимальная ширина текста
+                'crop': 'fit',       # Автоматически подгоняет размер, чтобы влезло
                 'gravity': 'south', 
-                'y': 330             # Идеально центрируем текст на мазке
+                'y': 480             # Выровняли по высоте мазка
             }
         ]
         
         result_url, _ = cloudinary.utils.cloudinary_url(public_id, transformation=transformation)
-        bot.send_photo(user_id, result_url, caption="Готово! Формат Stories.")
+        bot.send_photo(user_id, result_url, caption="Готово! Формат Stories (без полей).")
     except Exception as e:
         bot.reply_to(message, f"Ошибка наложения: {e}")
     
