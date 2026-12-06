@@ -87,16 +87,16 @@ def handle_text(message):
     if analysis_text:
         bot.reply_to(message, f"🤖 Совет от ИИ:\n\n{analysis_text}\n\nГенерирую картинку...")
     
-    # 2. НАКЛАДЫВАЕМ ГРАФИКУ (ЖЕСТКАЯ ОБРЕЗКА)
+    # 2. НАКЛАДЫВАЕМ ГРАФИКУ
     try:
         upload_result = cloudinary.uploader.upload(photo_path)
         public_id = upload_result['public_id']
         
         transformation = [
-            # ШАГ 1: Принудительно заполняем 1080x1920, берем центр (без умничанья)
-            {'width': 1080, 'height': 1920, 'crop': 'fill', 'gravity': 'center'},
+            # ШАГ 1: Заполняем 1080x1920 (формат сторис)
+            {'width': 1080, 'height': 1920, 'crop': 'fill', 'gravity': 'auto'},
             
-            # ШАГ 2: Мазок
+            # ШАГ 2: Накладываем бежевый мазок
             {
                 'overlay': 'brush-stroke-panel-329639-2000',
                 'effect': 'colorize:100,co_rgb:E8D8C3', 
@@ -106,11 +106,11 @@ def handle_text(message):
                 'crop': 'scale'
             },
             
-            # ШАГ 3: Текст
+            # ШАГ 3: Накладываем текст с красивым шрифтом
             {
                 'overlay': {
-                    'font_family': "Arial", 
-                    'font_size': 130,  
+                    'font_family': "Playfair Display", # Шрифт из Google Fonts
+                    'font_size': 100,  
                     'text': text
                 },
                 'color': 'white', 
@@ -122,7 +122,7 @@ def handle_text(message):
         ]
         
         result_url, _ = cloudinary.utils.cloudinary_url(public_id, transformation=transformation)
-        bot.send_photo(user_id, result_url, caption="Готово! Формат Stories (без полей).")
+        bot.send_photo(user_id, result_url, caption="Готово! Стильный формат Stories.")
     except Exception as e:
         bot.reply_to(message, f"Ошибка наложения: {e}")
     
