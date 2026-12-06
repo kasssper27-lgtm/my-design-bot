@@ -8,6 +8,7 @@ from dotenv import load_dotenv
 import time
 from PIL import Image, ImageDraw, ImageFont
 import io
+import textwrap
 
 load_dotenv()
 
@@ -21,17 +22,17 @@ cloudinary.config(
 bot = telebot.TeleBot(BOT_TOKEN)
 user_data = {}
 
-# Скачиваем шрифт при запуске, если его нет
+# Скачиваем правильный (статичный) шрифт при запуске
 FONT_PATH = "PlayfairDisplay-Regular.ttf"
 if not os.path.exists(FONT_PATH):
-    font_url = "https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay%5Bwght%5D.ttf"
+    font_url = "https://github.com/google/fonts/raw/main/ofl/playfairdisplay/PlayfairDisplay-Regular.ttf"
     r = requests.get(font_url)
     with open(FONT_PATH, 'wb') as f:
         f.write(r.content)
 
 @bot.message_handler(commands=['start'])
 def start(message):
-    bot.reply_to(message, "Привет! Пришли мне фото, а затем любой текст. Сделаю красивый дизайн.")
+    bot.reply_to(message, "Привет! Пришли мне фото, а затем любой текст (любой длины). Сделаю красивый дизайн.")
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
@@ -46,38 +47,39 @@ def handle_photo(message):
     bot.reply_to(message, "Фото получил! Теперь пришли текст.")
 
 # --- Функция для красивого рисования текста ---
-def draw_text_on_image(image_bytes, text, is_dark_bg=False):
-    img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
+def draw_text_on_image(image_bytes, text):
+    try:
+        img = Image.open(io.BytesIO(image_bytes)).convert("RGBA")
+    except Exception as e:
+        raise Exception("Ошибка загрузки фона из Cloudinary. Проверьте ID мазка.")
+
     draw = ImageDraw.Draw(img)
     width, height = img.size
     
-    # Подбираем размер шрифта и переносим строки
-    font_size = 90
-    lines = []
-    
-    # Умный перенос строк
-    import textwrap
-    # Если текст длинный, уменьшаем шрифт и делаем больше символов в строке
-    if len(text) > 100:
+    # Умный подбор размера шрифта
+    # Если текст длинный, начинаем с 65pt, если короткий - со 110pt
+    if len(text) > 150:
         font_size = 50
-        wrap_width = 35
-    elif len(text) > 50:
+    elif len(text) > 80:
         font_size = 65
-        wrap_width = 30
     else:
-        font_size = 90
-        wrap_width = 20
+        font_size = 110
         
-    lines = textwrap.wrap(text, width=wrap_width)
-    
     font = ImageFont.truetype(FONT_PATH, font_size)
     
-    # Вычисляем общую высоту текста
+    # Автоматический перенос строк (зависит от размера шрифта)
+    # Мы считаем, сколько символов влезет в 90% ширины экрана
+    avg_char_width = font_size * 0.55
+    max_chars_per_line = int((width * 0.9) / avg_char_width)
+    
+    lines = textwrap.wrap(text, width=max_chars_per_line)
+    
+    # Вычисляем высоту текста
     line_height = font_size * 1.3
     total_text_height = len(lines) * line_height
     
-    # Позиция (снизу, с отступом)
-    y_offset = height - total_text_height - 250 
+    # Ставим текст внизу, отступая 150 пикселей от нижнего края (безопасная зона)
+    y_offset = height - total_text_height - 150
     
     for line in lines:
         # Центрируем каждую строку
@@ -86,13 +88,18 @@ def draw_text_on_image(image_bytes, text, is_dark_bg=False):
         x = (width - line_width) / 2
         
         # Рисуем тень (черный текст со смещением)
-        draw.text((x+4, y_offset+4), line, font=font, fill=(0, 0, 0, 150))
+        draw.text((x+3, y_offset+3), line, font=font, fill=(0, 0, 0, 180))
         # Рисуем сам текст (белый)
         draw.text((x, y_offset), line, font=font, fill=(255, 255, 255, 255))
         
         y_offset += line_height
         
-    return img
+    # Сохраняем в буфер, чтобы отправить в Телеграм
+    bio = io.BytesIO()
+    bio.name = 'result.png'
+    img.save(bio, 'PNG')
+    bio.seek(0)
+    return bio
 
 @bot.message_handler(content_types=['text'])
 def handle_text(message):
@@ -110,7 +117,6 @@ def handle_text(message):
         public_id = upload_result['public_id']
         
         # --- ВАРИАНТ 1: С мазком (фон генерирует Cloudinary) ---
-        # ВАЖНО: Здесь мы НЕ передаем текст в Cloudinary, только мазок!
         v1_transformation = [
             {'width': 1080, 'height': 1920, 'crop': 'fill', 'gravity': 'auto'},
             {
@@ -120,28 +126,29 @@ def handle_text(message):
             }
         ]
         
-        # --- ВАРИАНТ 2: Просто фото с градиентом внизу ---
+        # --- ВАРИАНТ 2: С плавным затемнением внизу (исправлено) ---
         v2_transformation = [
             {'width': 1080, 'height': 1920, 'crop': 'fill', 'gravity': 'auto'},
-            # Накладываем черную плашку-градиент
-            {'overlay': 'gradient_black', 'effect': 'colorize:100,co_rgb:000000', 'opacity': 60, 'gravity': 'south', 'width': 1080, 'height': 800, 'crop': 'scale'}
+            # Берем само фото и делаем его низ черным и полупрозрачным
+            {'overlay': public_id, 'width': 1080, 'height': 800, 'crop': 'scale', 'effect': 'colorize:100,co_rgb:000000', 'opacity': 50, 'gravity': 'south'}
         ]
         
+        # Получаем ссылки на чистые фоны (без текста)
         url1, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v1_transformation, secure=True)
         url2, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v2_transformation, secure=True)
         
-        # Скачиваем фоны и накладываем текст с помощью Python
+        # Скачиваем фоны
         res1 = requests.get(url1, timeout=20)
         res2 = requests.get(url2, timeout=20)
         
-        # Рисуем текст
-        img1 = draw_text_on_image(res1.content, text)
-        img2 = draw_text_on_image(res2.content, text)
+        # Накладываем текст через Python (Pillow)
+        img1_buffer = draw_text_on_image(res1.content, text)
+        img2_buffer = draw_text_on_image(res2.content, text)
         
         # Отправляем в Telegram
-        bot.send_photo(user_id, io.BytesIO(img1.tobytes()), caption="Вариант 1: С мазком")
+        bot.send_photo(user_id, img1_buffer, caption="Вариант 1: С мазком")
         time.sleep(1)
-        bot.send_photo(user_id, io.BytesIO(img2.tobytes()), caption="Вариант 2: С затемнением")
+        bot.send_photo(user_id, img2_buffer, caption="Вариант 2: С плавным затемнением")
         
     except Exception as e:
         bot.reply_to(message, f"Ошибка: {e}")
