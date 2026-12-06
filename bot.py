@@ -24,7 +24,7 @@ user_data = {}
 
 @bot.message_handler(commands=['start'])
 def start(message):
-    bot.reply_to(message, "Привет! Пришли мне фото, а затем текст (короткий или длинный). Сделаю 2 варианта.")
+    bot.reply_to(message, "Привет! Пришли мне фото, а затем текст. Сделаю 2 стильных варианта.")
 
 @bot.message_handler(content_types=['photo'])
 def handle_photo(message):
@@ -48,57 +48,63 @@ def handle_text(message):
     text = message.text.strip()
     text_len = len(text)
     
-    # Умный перенос слов для русского языка (по 28 символов)
-    if text_len > 30:
-        formatted_text = "\n".join(textwrap.wrap(text, width=28))
+    # Делаем текст шире (по 32 символа в строке), чтобы заполнить пространство
+    if text_len > 35:
+        formatted_text = "\n".join(textwrap.wrap(text, width=32))
     else:
         formatted_text = text
+        
+    # Адаптивный размер шрифта (для длинного текста - компактнее)
+    if text_len < 25:
+        f_size = 110
+    elif text_len < 80:
+        f_size = 75
+    else:
+        f_size = 55 # Мелкий, но аккуратный шрифт для длинного текста
     
     photo_path = user_data[user_id]['photo_path']
-    bot.send_message(user_id, "Генерирую 2 варианта... ⏳")
+    bot.send_message(user_id, "Генерирую 2 стильных варианта... ⏳")
     
     try:
         upload_result = cloudinary.uploader.upload(photo_path)
         public_id = upload_result['public_id']
         
-        # Базовый шаг (обрезка под 9:16)
         base_step = [{'width': 1080, 'height': 1920, 'crop': 'fill', 'gravity': 'auto'}]
         
-        # --- ВАРИАНТ 1: Классика (внизу) ---
+        # --- ВАРИАНТ 1: Классика (Мягкое затемнение внизу) ---
         if text_len <= 80:
-            # Если текст КОРОТКИЙ - используем мазок
+            # Если текст короткий, используем бежевый мазок
             v1_transformation = base_step + [
-                {'overlay': 'brush-stroke-panel-329639-2000', 'effect': 'colorize:100,co_rgb:E8D8C3', 'gravity': 'south', 'y': 350, 'width': 900, 'crop': 'scale'},
-                {'overlay': {'font_family': "Playfair Display", 'font_size': 85, 'text': formatted_text}, 'color': 'white', 'width': 750, 'crop': 'fit', 'gravity': 'south', 'y': 420}
+                {'overlay': 'brush-stroke-panel-329639-2000', 'effect': 'colorize:100,co_rgb:E8D8C3', 'gravity': 'south', 'y': 300, 'width': 1000, 'crop': 'scale'},
+                # Текст делаем почти на всю ширину (900 из 1080)
+                {'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text}, 'color': 'white', 'width': 900, 'crop': 'fit', 'gravity': 'south', 'y': 380}
             ]
         else:
-            # Если текст ДЛИННЫЙ - делаем затемнение (градиент) и пишем поверх
+            # Если текст ДЛИННЫЙ - делаем красивое плавное затемнение с помощью черного мазка
             v1_transformation = base_step + [
-                # Полупрозрачная черная плашка снизу (высота 800px)
-                {'overlay': public_id, 'width': 1080, 'height': 800, 'crop': 'scale', 'effect': 'colorize:100,co_rgb:000000', 'opacity': 60, 'gravity': 'south'},
-                {'overlay': {'font_family': "Playfair Display", 'font_size': 50, 'text': formatted_text}, 'color': 'white', 'width': 850, 'crop': 'fit', 'gravity': 'south', 'y': 150}
+                # Используем тот же мазок, но черный и полупрозрачный
+                {'overlay': 'brush-stroke-panel-329639-2000', 'effect': 'colorize:100,co_rgb:000000', 'opacity': 60, 'gravity': 'south', 'y': 0, 'width': 1200, 'crop': 'scale'},
+                # Текст
+                {'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text}, 'color': 'white', 'width': 950, 'crop': 'fit', 'gravity': 'south', 'y': 250}
             ]
             
-        # --- ВАРИАНТ 2: Минимализм (Текст по центру) ---
-        if text_len <= 80:
-            # Если текст КОРОТКИЙ - просто крупный текст по центру с тенью
-            v2_transformation = base_step + [
-                {'overlay': {'font_family': "Playfair Display", 'font_size': 110, 'text': formatted_text}, 'color': 'white', 'width': 900, 'crop': 'fit', 'gravity': 'center', 'effect': 'shadow:60:10:co_rgb:000000'}
-            ]
-        else:
-            # Если текст ДЛИННЫЙ - текст по центру на размытой плашке
-            v2_transformation = base_step + [
-                # Размываем фон по центру
-                {'overlay': public_id, 'width': 900, 'height': 900, 'crop': 'fill', 'effect': 'blur:1000', 'gravity': 'center'},
-                # Кладем текст сверху
-                {'overlay': {'font_family': "Playfair Display", 'font_size': 50, 'text': formatted_text}, 'color': 'white', 'width': 800, 'crop': 'fit', 'gravity': 'center'}
-            ]
+        # --- ВАРИАНТ 2: Минимализм (Просто текст с тенью, без плашек) ---
+        v2_transformation = base_step + [
+            {
+                'overlay': {'font_family': "Playfair Display", 'font_size': f_size, 'text': formatted_text}, 
+                'color': 'white', 
+                'width': 950, # Почти на всю ширину
+                'crop': 'fit', 
+                'gravity': 'south', 
+                'y': 250,
+                # Добавляем мощную тень, чтобы текст читался на любом фоне
+                'effect': 'shadow:80:15:co_rgb:000000' 
+            }
+        ]
         
-        # Генерируем ссылки
         url1, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v1_transformation, secure=True)
         url2, _ = cloudinary.utils.cloudinary_url(public_id, transformation=v2_transformation, secure=True)
         
-        # Умная отправка (скачиваем картинку, чтобы Телеграм не выдавал ошибку)
         def send_image_from_url(url, caption):
             try:
                 response = requests.get(url, timeout=20)
@@ -107,9 +113,9 @@ def handle_text(message):
             except Exception as e:
                 bot.send_message(user_id, f"Не удалось отправить {caption}: {e}")
 
-        send_image_from_url(url1, "Вариант 1: Классика")
+        send_image_from_url(url1, "Вариант 1: Плавное затемнение / Мазок")
         time.sleep(1) 
-        send_image_from_url(url2, "Вариант 2: Минимализм")
+        send_image_from_url(url2, "Вариант 2: Минимализм (текст с тенью)")
         
     except Exception as e:
         bot.reply_to(message, f"Ошибка генерации: {e}")
